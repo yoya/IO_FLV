@@ -1,37 +1,135 @@
-# IO_FLV
-flv (flash video format) parser &amp; builder
-# Usage
+IO_FLV
+======
+
+English version: [README.en.md](README.en.md)
+
+FLV (Flash Video) ファイルを解釈してダンプする為のライブラリです。
+ヘッダとタグ (音声・動画・スクリプトデータ) の列を読み、onMetaData などのスクリプトデータ (AMF0) を値に直します。
+IO_Bit が必要です。利用に制限はかけません。コピーも改変もご自由にどうぞ。MIT ライセンスにしました。
+自分の環境だと動かないとか、機能が欲しいとかいった要望があれば連絡下さい。
+
+# License
+
+MIT License
+
+# Install
 
 ```
 % composer require yoya/io_flv
-% php vendor/yoya/io_flv/sample/flvdump.php
-Usage: php flvdump.php [-h] -f <flvfile>
+```
+
+# Usage
+
+- flvdump.php (構造のダンプ)
+
+```
 % php vendor/yoya/io_flv/sample/flvdump.php -f input.flv
 Signature:FLV Version:1 Audio:1 Video:1 DataOffset:9
 [0] PreviousTagSize:0 Filter:0 TagType:18(ScriptTag)
-  DataSize:358 Timestamp:0 StreamID:0
+  DataSize:135 Timestamp:0 StreamID:0
   Type:2(String) Value:onMetaData
-  Type:8(ECMA array) Length:16
+  Type:8(ECMA array) Length:6
   Name:duration: Value:
-    Type:0(Number) Value:2.653
+    Type:0(Number) Value:2.5
   Name:width: Value:
-    Type:0(Number) Value:1920
-(...omit...)
-[1] PreviousTagSize:369 Filter:0 TagType:8(AudioTag)
-  DataSize:193 Timestamp:0 StreamID:0
-SoundFormat:2(MP3) SoundRate:3(44 kHz)
-SoundSize:1(16-bit samples) SoundType:0(Mono sound)
+    Type:0(Number) Value:320
+(omit)
+[1] PreviousTagSize:146 Filter:0 TagType:9(VideoTag)
+  DataSize:16 Timestamp:0 StreamID:0
+FrameType:1(key frame (AVC, seekable)) CodecID:7(AVC)
+AVCPacketType:0 CompositionTime:0
              0  1  2  3  4  5  6  7   8  9  a  b  c  d  e  f  0123456789abcdef
-0x00000000  ff fb 54 c4 00 00 07 5c  03 5b b4 10 80 21 9e 14    T    \ [   !
-[2] PreviousTagSize:204 Filter:0 TagType:9(VideoTag)
-  DataSize:147336 Timestamp:23 StreamID:0
-FrameType:1(key frame (AVC, seekable)) CodecID:2(Sorenson H.263)
+0x00000000  01 64 00 1e ff e1 00 00  01 00 00                  d              
+[2] PreviousTagSize:27 Filter:0 TagType:8(AudioTag)
+  DataSize:4 Timestamp:0 StreamID:0
+SoundFormat:10(AAC) SoundRate:3(44 kHz)
+SoundSize:1(16-bit samples) SoundType:1(Stereo sound)
+AACPacketType:0
              0  1  2  3  4  5  6  7   8  9  a  b  c  d  e  f  0123456789abcdef
-0x00000000  00 00 84 00 83 c0 02 1c  13 be 17 e2 b5 5c 1f fb               \
-(...omit...)
+0x00000000  12 10                                                             
+(omit)
 ```
 
-# reference
+音声・動画タグは、中身の先頭 16 バイトを 16 進ダンプで表示します。
 
-- https://www.adobe.com/devnet/f4v.html
-- https://github.com/yoya/IO_FLV/wiki/FLV
+- PHP から使う
+
+```php
+require_once 'IO/FLV.php';
+
+$flv = new IO_FLV();
+$flv->parse(file_get_contents('input.flv'));
+foreach ($flv->TagList as $tag) {
+    echo IO_FLV::getTagName($tag["TagType"]), " time:", $tag["Timestamp"];
+    if (isset($tag["VideoTag"])) {
+        $video = $tag["VideoTag"];
+        echo " codec:", IO_FLV_Tag_Video::getVideoCodecIDName($video->CodecID);
+        echo " bytes:", strlen($video->Data);
+    } elseif (isset($tag["AudioTag"])) {
+        $audio = $tag["AudioTag"];
+        echo " format:", IO_FLV_Tag_Audio::getAudioFormatName($audio->SoundFormat);
+        echo " bytes:", strlen($audio->SoundData);
+    } elseif (isset($tag["ScriptTag"])) {
+        $script = $tag["ScriptTag"];
+        echo " ", $script->Name["Value"];             // onMetaData
+        foreach ($script->Value["Value"] as $prop) {  // ECMA array
+            echo " ", $prop["Name"], "=", $prop["Value"]["Value"];
+        }
+    }
+    echo "\n";
+}
+```
+
+```
+ScriptTag time:0 onMetaData duration=2.5 width=320 height=240 videocodecid=7 audiocodecid=10 encoder=test
+VideoTag time:0 codec:AVC bytes:11
+AudioTag time:0 format:AAC bytes:2
+VideoTag time:40 codec:AVC bytes:9
+AudioTag time:23 format:AAC bytes:6
+```
+
+# 設計概要
+
+| クラス | 役割 |
+|---|---|
+| `IO_FLV` | 入口。ヘッダ (`Signature`, `Version`, `TypeFlagsAudio`, `TypeFlagsVideo`, `DataOffset`) とタグの列 (`TagList`) を読む。`parse()`, `dump()` |
+| `IO_FLV_Tag_Audio` | 音声タグ。`SoundFormat`, `SoundRate`, `SoundSize`, `SoundType`、AAC なら `AACPacketType`。残りは `SoundData` |
+| `IO_FLV_Tag_Video` | 動画タグ。`FrameType`, `CodecID`、AVC なら `AVCPacketType` と `CompositionTime` (符号付き 24 ビット)。残りは `Data` |
+| `IO_FLV_Tag_Script` | スクリプトデータタグ。`Name` (onMetaData など) と `Value` を AMF0 の値として読む |
+| `IO_Bit` (別パッケージ) | ビット単位の読み込み |
+
+- `TagList` の各要素は配列で、`PreviousTagSize`, `Filter`, `TagType`, `DataSize`, `Timestamp`, `TimestampExtended`, `StreamID` と、
+  種類に応じて `AudioTag` / `VideoTag` / `ScriptTag` のオブジェクトを持つ。それ以外の TagType はヘッダだけ。
+- AMF0 の値は `["Type" => 型番号, "Value" => 値]` の配列。ECMA array の値は `["Name" => 名前, "Value" => AMF0 の値]` の列。
+  対応する型は Number, Boolean, String, Null, Undefined, Reference, ECMA array, Long string。
+- 各タグは読み終えたあと `DataSize` の分だけ進めるので、中身の解釈が短くても次のタグの位置はずれない。
+- 音声・動画の中身 (MP3, AAC, H.263, AVC など) は解釈せず、バイト列のまま持つ。
+- タグの途中で例外が起きると、標準エラーに出してそこで読むのをやめ、それまでのタグを `TagList` に残す。
+  `parse()` が例外を投げるのは、シグネチャが `FLV` でないときだけ。
+- 書き出し (build) の機能はありません。
+
+# 既知の制限
+
+- AMF0 の Object, Strict array, Date には対応していない。これを含むスクリプトデータタグ (`keyframes` を Object で持つ onMetaData など) があると、そのタグ以降は読まれない。
+- Filter が 1 (暗号化) のタグがあると、そのタグ以降は読まれない。
+- ECMA array は、先頭の要素数どおりに読んだあと終端 (`00 00 09`) を要求する。要素数が実際と違うと例外になる。
+- 途中で読むのをやめても flvdump.php の終了コードは 0。
+- flvdump.php の `-h` は効果が無い (16 進ダンプは常に出る)。標準入力 (`-f -`) には対応していない。
+- ダンプの `Audio:` `Video:` はフラグが立っていないと空になる (0 とは表示しない)。
+- PHP 8.2 以降では動的プロパティの Deprecated メッセージが出る。`php -d error_reporting='E_ALL & ~E_DEPRECATED' ...` で消せる。
+
+# Test
+
+```
+% php tests/run.php
+```
+
+# Reference
+
+- Adobe Flash Video File Format Specification
+  - https://www.adobe.com/devnet/f4v.html
+
+# More detail
+
+- https://github.com/yoya/IO_FLV/wiki
+- FLV の形式の図解: https://github.com/yoya/IO_FLV/wiki/FLV
