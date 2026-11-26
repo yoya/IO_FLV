@@ -61,7 +61,7 @@ class IO_FLV_Tag_Video {
                     echo "AVCPacketType:".$this->AVCPacketType." ";
             }
             if (isset($this->CompositionTime)) {
-                echo "CompositionType:".$this->CompositionType;
+                echo "CompositionTime:".$this->CompositionTime;
             }
             echo PHP_EOL;
         }
