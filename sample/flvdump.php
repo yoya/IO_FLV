@@ -27,7 +27,8 @@ $flv = new IO_FLV();
 try {
     $flv->parse($flvdata);
 } catch (Exception $e) {
-    fprintf(STDERR, $e->getMessage());
+    fprintf(STDERR, "%s".PHP_EOL, $e->getMessage());
+    exit(1);
 }
 
 $flv->dump($opts);

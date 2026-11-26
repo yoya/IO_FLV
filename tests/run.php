@@ -65,5 +65,18 @@ $flv = parseFLV(flv(tag(9, "\x17\x01\xff\xff\xff"."\xAA\xBB")));
 check("video CompositionTime negative", -1, $flv->TagList[0]["VideoTag"]->CompositionTime);
 check("video CompositionTime negative Data", "\xAA\xBB", $flv->TagList[0]["VideoTag"]->Data);
 
+/*
+ * sample/flvdump.php: stop on a parse error
+ */
+$tmpfile = tempnam(sys_get_temp_dir(), "flvtest");
+file_put_contents($tmpfile, "NOTFLV....");
+$cmd = escapeshellarg(PHP_BINARY)." -d log_errors=0 -d error_reporting=".(E_ALL & ~E_DEPRECATED)." -d include_path=".escapeshellarg(get_include_path()).
+    " ".escapeshellarg($root."/sample/flvdump.php")." -f ".escapeshellarg($tmpfile)." 2>&1";
+$output = array();
+exec($cmd, $output, $status);
+unlink($tmpfile);
+check("flvdump bad signature exit code", 1, $status);
+check("flvdump bad signature output", array("Not FLV FILE (bad signature)"), $output);
+
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);
