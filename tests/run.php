@@ -58,5 +58,12 @@ $flv = parseFLV(flv(tag(9, "\x17\x01\x00\x01\x02"."\xAA\xBB")));
 check('video dump CompositionTime', true,
       strpos(dumpOf($flv), "AVCPacketType:1 CompositionTime:258".PHP_EOL) !== false);
 
+/*
+ * Video tag: CompositionTime is SI24
+ */
+$flv = parseFLV(flv(tag(9, "\x17\x01\xff\xff\xff"."\xAA\xBB")));
+check("video CompositionTime negative", -1, $flv->TagList[0]["VideoTag"]->CompositionTime);
+check("video CompositionTime negative Data", "\xAA\xBB", $flv->TagList[0]["VideoTag"]->Data);
+
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);

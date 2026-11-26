@@ -46,7 +46,7 @@ class IO_FLV_Tag_Video {
         $this->CodecID = $bitin->getUIBits(4);
         if ($this->CodecID === 7) {
             $this->AVCPacketType = $bitin->getUI8();
-            $this->CompositionTime = $bitin->getUIBits(24);
+            $this->CompositionTime = $bitin->getSIBits(24);
         }
         list($bodyStartOffset, $dummy) = $bitin->getOffset();
         $this->Data = $bitin->getData($dataSize - ($bodyStartOffset - $startOffset));
