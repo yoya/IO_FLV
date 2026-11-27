@@ -133,3 +133,9 @@ AudioTag time:23 format:AAC bytes:6
 
 - https://github.com/yoya/IO_FLV/wiki
 - FLV の形式の図解: https://github.com/yoya/IO_FLV/wiki/FLV
+
+## IO_Bit の利用箇所
+
+ヘッダのデータ開始位置や PreviousTagSize は `getUI32BE()` で読み、音声・動画タグのフラグにはビット単位の読み込みを使います。
+
+[IO_Bit Wiki](https://github.com/yoya/IO_Bit/wiki)
