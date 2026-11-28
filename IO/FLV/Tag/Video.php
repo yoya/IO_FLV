@@ -17,7 +17,7 @@ class IO_FLV_Tag_Video {
             1 => "key frame (AVC, seekable)",
             2 => "inter frame (AVC, non-seekable)",
             3 => "disposable inter frame (H.263 only)",
-            4 => "generated key frame( server use only)",
+            4 => "generated key frame (reserved for server use only)",
             5 => "video info/command frame",
         ];
         if (isset($frameTypeNameTable[$type])) {

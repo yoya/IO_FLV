@@ -337,6 +337,7 @@ list($status, $stdout, $stderr) = runPHP(array($root.'/sample/flvdump.php'));
 check("flvdump without -f exit status", 1, $status);
 check("flvdump without -f usage", true, strpos($stdout, "Usage:") === 0);
 
+check("video FrameType 4 name", "generated key frame (reserved for server use only)", IO_FLV_Tag_Video::getVideoFrameTypeName(4));
 check("no warnings in this process", array(), $warnings);
 
 echo "passed: $passed, failed: $failed".PHP_EOL;
