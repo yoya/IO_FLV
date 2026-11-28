@@ -285,6 +285,18 @@ foreach (array("  Type:8(ECMA array) Length:11",
 }
 
 /*
+ * unknown AMF0 type name
+ */
+check("script type name unknown", "UnknownType", IO_FLV_Tag_Script::getScriptTypeName(13));
+$e = checkThrows("script unknown type throws", function () {
+    $bit = new IO_Bit();
+    $bit->input("\x0d");
+    $s = new IO_FLV_Tag_Script();
+    $s->parseScriptDataValue($bit);
+});
+check("script unknown type message", "Unknown Type:13(UnknownType)", $e ? $e->getMessage() : null);
+
+/*
  * broken files: parse() stops at the broken tag, keeps the tags before it
  * and reports the error on STDERR (checked in a child process)
  */

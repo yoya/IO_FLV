@@ -32,7 +32,7 @@ class IO_FLV_Tag_Script {
         if (isset($scriptTypeNameTable[$type])) {
             return $scriptTypeNameTable[$type];
         }
-        return "UnknownCodecID";
+        return "UnknownType";
     }
 
     function parse($bitin, $dataSize) {
