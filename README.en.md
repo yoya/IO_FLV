@@ -132,3 +132,9 @@ AudioTag time:23 format:AAC bytes:6
 
 - https://github.com/yoya/IO_FLV/wiki
 - Illustrated FLV format: https://github.com/yoya/IO_FLV/wiki/FLV
+
+## Where IO_Bit is used
+
+The data offset in the header and PreviousTagSize are read with `getUI32BE()`, and the flags of audio and video tags are read bit by bit.
+
+[IO_Bit Wiki](https://github.com/yoya/IO_Bit/wiki)
