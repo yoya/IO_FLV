@@ -30,6 +30,44 @@ function check($name, $expect, $actual) {
     echo "  actual: ".var_export($actual, true).PHP_EOL;
 }
 
+function checkThrows($name, $func) {
+    global $failed, $passed;
+    try {
+        $func();
+    } catch (Exception $e) {
+        $passed++;
+        return $e;
+    }
+    $failed++;
+    echo "FAIL: $name (no exception)".PHP_EOL;
+    return null;
+}
+
+// warnings and notices (except deprecations) are failures
+$warnings = array();
+set_error_handler(function ($errno, $errstr, $errfile, $errline) {
+    global $warnings;
+    if ($errno & (E_DEPRECATED | E_USER_DEPRECATED)) {
+        return true;
+    }
+    $warnings []= "$errstr at $errfile:$errline";
+    return true;
+});
+
+// run php in a child process with a time limit, returns [status, stdout, stderr]
+function runPHP($args) {
+    $cmd = array('timeout', '20', PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'log_errors=0',
+                 '-d', 'error_reporting='.(E_ALL & ~E_DEPRECATED),
+                 '-d', 'include_path='.get_include_path());
+    $cmd = implode(' ', array_map('escapeshellarg', array_merge($cmd, $args)));
+    $proc = proc_open($cmd, array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
+    $stdout = stream_get_contents($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    return array(proc_close($proc), $stdout, $stderr);
+}
+
 function tag($type, $body) {
     return pack('N', 0).chr($type).substr(pack('N', strlen($body)), 1).
         "\0\0\0\0"."\0\0\0".$body;
@@ -77,6 +115,209 @@ exec($cmd, $output, $status);
 unlink($tmpfile);
 check("flvdump bad signature exit code", 1, $status);
 check("flvdump bad signature output", array("Not FLV FILE (bad signature)"), $output);
+
+/*
+ * test data (tests/data/make.php)
+ */
+$datadir = $root.'/tests/data';
+
+// tag header fields (Filter, TagType, DataSize, Timestamp, TimestampExtended, StreamID) of every tag
+function tagHeaders($flv) {
+    $list = array();
+    foreach ($flv->TagList as $tag) {
+        $list []= array($tag['PreviousTagSize'], $tag['Filter'], $tag['TagType'], $tag['DataSize'],
+                        $tag['Timestamp'], $tag['TimestampExtended'], $tag['StreamID']);
+    }
+    return $list;
+}
+
+/*
+ * av.flv: onMetaData, AVC, AAC, MP3, VP6 and an unknown tag
+ */
+$flv = parseFLV(file_get_contents("$datadir/av.flv"));
+check("av Signature", "FLV", $flv->Signature);
+check("av Version", 1, $flv->Version);
+check("av TypeFlags", 5, $flv->TypeFlags);
+check("av TypeFlagsAudio", true, $flv->TypeFlagsAudio);
+check("av TypeFlagsVideo", true, $flv->TypeFlagsVideo);
+check("av DataOffset", 9, $flv->DataOffset);
+// PreviousTagSize = 11 + DataSize of the previous tag
+check("av tag headers", array(
+    array(0,   0, 18, 123, 0, 0, 0),
+    array(134, 0,  9,  16, 0, 0, 0),
+    array(27,  0,  8,   4, 0, 0, 0),
+    array(15,  0,  9,  11, 40, 0, 0),
+    array(22,  0,  8,   6, 23, 0, 0),
+    array(17,  0,  8,   5, 0x123456, 1, 0),
+    array(16,  0,  9,   6, 0xabcdef, 0x7f, 0),
+    array(17,  0, 15,   3, 100, 0, 0),
+), tagHeaders($flv));
+$s = $flv->TagList[0]['ScriptTag'];
+check("av script Name", array("Type" => 2, "Value" => "onMetaData"), $s->Name);
+check("av script Value", array("Type" => 8, "Value" => array(
+    array("Name" => "duration", "Value" => array("Type" => 0, "Value" => 2.5)),
+    array("Name" => "width", "Value" => array("Type" => 0, "Value" => 320.0)),
+    array("Name" => "height", "Value" => array("Type" => 0, "Value" => 240.0)),
+    array("Name" => "framerate", "Value" => array("Type" => 0, "Value" => 29.97)),
+    array("Name" => "stereo", "Value" => array("Type" => 1, "Value" => 1)),
+    array("Name" => "encoder", "Value" => array("Type" => 2, "Value" => "make.php")),
+)), $s->Value);
+$v = $flv->TagList[1]['VideoTag'];
+check("av AVC seq FrameType", 1, $v->FrameType);
+check("av AVC seq CodecID", 7, $v->CodecID);
+check("av AVC seq AVCPacketType", 0, $v->AVCPacketType);
+check("av AVC seq CompositionTime", 0, $v->CompositionTime);
+check("av AVC seq Data", "\x01\x64\x00\x1e\xff\xe1\x00\x00\x01\x00\x00", $v->Data);
+$a = $flv->TagList[2]['AudioTag'];
+check("av AAC seq fields", array(10, 3, 1, 1, 0),
+      array($a->SoundFormat, $a->SoundRate, $a->SoundSize, $a->SoundType, $a->AACPacketType));
+check("av AAC seq SoundData", "\x12\x10", $a->SoundData);
+$v = $flv->TagList[3]['VideoTag'];
+check("av AVC NALU FrameType", 2, $v->FrameType);
+check("av AVC NALU AVCPacketType", 1, $v->AVCPacketType);
+check("av AVC NALU CompositionTime", -40, $v->CompositionTime);
+check("av AVC NALU Data", "\x00\x00\x00\x02\x09\x10", $v->Data);
+$a = $flv->TagList[4]['AudioTag'];
+check("av AAC raw AACPacketType", 1, $a->AACPacketType);
+check("av AAC raw SoundData", "\x21\x00\x49\x90", $a->SoundData);
+$a = $flv->TagList[5]['AudioTag'];
+check("av MP3 fields", array(2, 3, 1, 0), array($a->SoundFormat, $a->SoundRate, $a->SoundSize, $a->SoundType));
+check("av MP3 no AACPacketType", false, isset($a->AACPacketType));
+check("av MP3 SoundData", "\xff\xfb\x90\x00", $a->SoundData);
+$v = $flv->TagList[6]['VideoTag'];
+check("av VP6 FrameType", 1, $v->FrameType);
+check("av VP6 CodecID", 4, $v->CodecID);
+check("av VP6 no AVC fields", false, isset($v->AVCPacketType) || isset($v->CompositionTime));
+check("av VP6 Data", "\x00\x80\x00\x10\x0e", $v->Data);
+check("av unknown tag has no body object", array(), array_intersect(array_keys($flv->TagList[7]), array('AudioTag', 'VideoTag', 'ScriptTag')));
+
+$out = dumpOf($flv);
+check("av dump header", 0, strpos($out, "Signature:FLV Version:1 Audio:1 Video:1 DataOffset:9".PHP_EOL));
+foreach (array("[0] PreviousTagSize:0 Filter:0 TagType:18(ScriptTag)",
+               "  Type:2(String) Value:onMetaData",
+               "  Type:8(ECMA array) Length:6",
+               "    Type:0(Number) Value:29.97",
+               "FrameType:2(inter frame (AVC, non-seekable)) CodecID:7(AVC)",
+               "AVCPacketType:1 CompositionTime:-40",
+               "SoundFormat:10(AAC) SoundRate:3(44 kHz)",
+               "SoundFormat:2(MP3) SoundRate:3(44 kHz)",
+               "Timestamp:1193046 TimestampExtended:1 StreamID:0",
+               "CodecID:4(On2 VP6)",
+               "[7] PreviousTagSize:17 Filter:0 TagType:15(UnknownTag)") as $line) {
+    check("av dump: $line", true, strpos($out, $line) !== false);
+}
+check("av dump TimestampExtended only when > 0", 2, substr_count($out, "TimestampExtended:"));
+
+/*
+ * audio.flv: audio flag only, DataOffset 13, PCM / Nellymoser / Speex (empty SoundData)
+ */
+$flv = parseFLV(file_get_contents("$datadir/audio.flv"));
+check("audio TypeFlags", array(4, true, false), array($flv->TypeFlags, $flv->TypeFlagsAudio, $flv->TypeFlagsVideo));
+check("audio DataOffset", 13, $flv->DataOffset);
+check("audio tag headers", array(
+    array(0,  0, 8, 5, 0, 0, 0),
+    array(16, 0, 8, 3, 0, 0, 0),
+    array(14, 0, 8, 1, 0, 0, 0),
+), tagHeaders($flv));
+$fields = array();
+foreach ($flv->TagList as $tag) {
+    $a = $tag['AudioTag'];
+    $fields []= array($a->SoundFormat, $a->SoundRate, $a->SoundSize, $a->SoundType, $a->SoundData);
+}
+check("audio fields", array(
+    array(3, 0, 0, 0, "\x00\x01\x02\x03"),
+    array(6, 1, 1, 1, "\x10\x20"),
+    array(11, 0, 1, 0, ""),
+), $fields);
+$out = dumpOf($flv);
+check("audio dump header", 0, strpos($out, "Signature:FLV Version:1 Audio:1 Video: DataOffset:13".PHP_EOL));
+check("audio dump Speex", true, strpos($out, "SoundFormat:11(Speex)") !== false);
+check("audio dump mono / 8-bit", true, strpos($out, "SoundSize:0(8-bit samples) SoundType:0(Mono sound)") !== false);
+
+/*
+ * script.flv: every supported SCRIPTDATAVALUE type, nested and empty ECMA arrays
+ */
+$flv = parseFLV(file_get_contents("$datadir/script.flv"));
+check("script TypeFlags", array(1, false, true), array($flv->TypeFlags, $flv->TypeFlagsAudio, $flv->TypeFlagsVideo));
+check("script tag headers", array(
+    array(0,   0, 18, 163, 0, 0, 0),
+    array(174, 0, 18, 18, 0, 0, 0),
+), tagHeaders($flv));
+$s = $flv->TagList[0]['ScriptTag'];
+check("script Name", array("Type" => 2, "Value" => "onCuePoint"), $s->Name);
+check("script Value", array("Type" => 8, "Value" => array(
+    array("Name" => "num", "Value" => array("Type" => 0, "Value" => -1.25)),
+    array("Name" => "zero", "Value" => array("Type" => 0, "Value" => 0.0)),
+    array("Name" => "t", "Value" => array("Type" => 1, "Value" => 1)),
+    array("Name" => "f", "Value" => array("Type" => 1, "Value" => 0)),
+    array("Name" => "str", "Value" => array("Type" => 2, "Value" => "abc")),
+    array("Name" => "empty", "Value" => array("Type" => 2, "Value" => "")),
+    array("Name" => "null", "Value" => array("Type" => 5, "Value" => null)),
+    array("Name" => "undef", "Value" => array("Type" => 6, "Value" => null)),
+    array("Name" => "ref", "Value" => array("Type" => 7, "Value" => 0x0102)),
+    array("Name" => "long", "Value" => array("Type" => 12, "Value" => "long string")),
+    array("Name" => "nest", "Value" => array("Type" => 8, "Value" => array(
+        array("Name" => "a", "Value" => array("Type" => 0, "Value" => 1.0)),
+        array("Name" => "b", "Value" => array("Type" => 8, "Value" => array())),
+    ))),
+)), $s->Value);
+$s = $flv->TagList[1]['ScriptTag'];
+check("script 2nd", array(array("Type" => 2, "Value" => "second"), array("Type" => 0, "Value" => 65536.0)),
+      array($s->Name, $s->Value));
+$out = dumpOf($flv);
+foreach (array("  Type:8(ECMA array) Length:11",
+               "    Type:5(Null) ".PHP_EOL,
+               "    Type:6(Undefined) ".PHP_EOL,
+               "    Type:7(Reference) Value:258",
+               "    Type:12(Long string) Value:long string",
+               "  Name:nest: Value:".PHP_EOL."    Type:8(ECMA array) Length:2",
+               "    Name:b: Value:".PHP_EOL."      Type:8(ECMA array) Length:0",
+               "  Type:0(Number) Value:65536") as $line) {
+    check("script dump: ".trim($line), true, strpos($out, $line) !== false);
+}
+
+/*
+ * broken files: parse() stops at the broken tag, keeps the tags before it
+ * and reports the error on STDERR (checked in a child process)
+ */
+$code = 'require "IO/FLV.php"; $f = new IO_FLV(); $f->parse(file_get_contents($argv[1])); '.
+    'foreach ($f->TagList as $t) { echo $t["TagType"], ","; } echo PHP_EOL; ob_start(); $f->dump(); ob_end_clean(); echo "done\n";';
+foreach (array('truncated.flv' => array("18,9,8,", "IO_Bit_Exception: getUIBit"),
+               'object.flv' => array("9,", "Unknown Type:3(Object)"),
+               'badend.flv' => array("9,", "Illegal DataObjectEnd:0,0,8"),
+               'filter.flv' => array("9,", "Filter:1 not implemented yet.")) as $file => $expect) {
+    list($status, $stdout, $stderr) = runPHP(array('-r', $code, "$datadir/$file"));
+    check("$file exit status", 0, $status);
+    check("$file tags before the error", $expect[0].PHP_EOL."done".PHP_EOL, $stdout);
+    check("$file error on STDERR", true, strpos($stderr, $expect[1]) !== false);
+    check("$file no warnings", false, (bool)preg_match('/(Warning|Notice|Fatal)/', $stderr));
+}
+$e = checkThrows("badsig.flv throws", function () use ($datadir) {
+    parseFLV(file_get_contents("$datadir/badsig.flv"));
+});
+check("badsig.flv message", "Not FLV FILE (bad signature)", $e ? $e->getMessage() : null);
+checkThrows("empty input throws", function () { parseFLV(""); });
+checkThrows("header only (5 bytes) throws", function () { parseFLV("FLV\x01\x05"); });
+$flv = parseFLV("FLV\x01\x05".pack('N', 9));
+check("header without body has no tags", array(), $flv->TagList);
+
+/*
+ * sample/flvdump.php on the test data
+ */
+foreach (array('av.flv', 'audio.flv', 'script.flv') as $file) {
+    list($status, $stdout, $stderr) = runPHP(array($root.'/sample/flvdump.php', '-f', "$datadir/$file"));
+    check("flvdump $file exit status", 0, $status);
+    check("flvdump $file no STDERR", "", $stderr);
+    check("flvdump $file output", true, strpos($stdout, "Signature:FLV Version:1") === 0);
+}
+list($status, $stdout, $stderr) = runPHP(array($root.'/sample/flvdump.php', '-h', '-f', "$datadir/av.flv"));
+check("flvdump -h exit status", 0, $status);
+check("flvdump -h no STDERR", "", $stderr);
+list($status, $stdout, $stderr) = runPHP(array($root.'/sample/flvdump.php'));
+check("flvdump without -f exit status", 1, $status);
+check("flvdump without -f usage", true, strpos($stdout, "Usage:") === 0);
+
+check("no warnings in this process", array(), $warnings);
 
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);
