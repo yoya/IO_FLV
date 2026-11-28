@@ -239,6 +239,8 @@ check("audio dump mono / 8-bit", true, strpos($out, "SoundSize:0(8-bit samples) 
  */
 check("audio format name 4", "Nellymoser 16 kHz mono", IO_FLV_Tag_Audio::getAudioFormatName(4));
 check("audio format name 5", "Nellymoser 8 kHz mono", IO_FLV_Tag_Audio::getAudioFormatName(5));
+check("audio format name 15", "Device-specific sound", IO_FLV_Tag_Audio::getAudioFormatName(15));
+check("audio format name unknown", "UnknownFormat", IO_FLV_Tag_Audio::getAudioFormatName(12));
 
 /*
  * script.flv: every supported SCRIPTDATAVALUE type, nested and empty ECMA arrays

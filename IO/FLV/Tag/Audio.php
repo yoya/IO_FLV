@@ -27,12 +27,12 @@ class IO_FLV_Tag_Audio {
             10 => "AAC",
             11 => "Speex",
             14 => "MP3 8kHz",
-            15 => "Deviice-specific sound",
+            15 => "Device-specific sound",
         ];
         if (isset($formatNameTable[$format])) {
             return $formatNameTable[$format];
         }
-        return "UnknownFormnat";
+        return "UnknownFormat";
     }
     static function getAudioRateName($rate) {
         static $rateNameTable = [
