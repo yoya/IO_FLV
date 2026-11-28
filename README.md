@@ -113,6 +113,7 @@ AudioTag time:23 format:AAC bytes:6
 - AMF0 の Object, Strict array, Date には対応していない。これを含むスクリプトデータタグ (`keyframes` を Object で持つ onMetaData など) があると、そのタグ以降は読まれない。
 - Filter が 1 (暗号化) のタグがあると、そのタグ以降は読まれない。
 - ECMA array は、先頭の要素数どおりに読んだあと終端 (`00 00 09`) を要求する。要素数が実際と違うと例外になる。
+- Enhanced FLV (Enhanced RTMP による拡張。H.265、AV1、VP9 など) の拡張ヘッダは解釈しない。拡張ヘッダのある動画タグも先頭バイトを `FrameType` と `CodecID` として読むので、`FrameType:9 CodecID:0` のような誤った値になる (PacketType が 4 なら On2 VP6、7 なら AVC と表示され、7 のときは `AVCPacketType` と `CompositionTime` まで読むので `Data` が 4 バイト短くなる)。音声の拡張ヘッダ (SoundFormat 9) も、続くビットを `SoundRate` などとして読む。タグの区切りは `DataSize` で決まるので、タグの列は最後まで読める。
 - 途中で読むのをやめても flvdump.php の終了コードは 0。
 - flvdump.php の `-h` は効果が無い (16 進ダンプは常に出る)。標準入力 (`-f -`) には対応していない。
 - ダンプの `Audio:` `Video:` はフラグが立っていないと空になる (0 とは表示しない)。

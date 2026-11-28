@@ -111,6 +111,7 @@ AudioTag time:23 format:AAC bytes:6
 - AMF0 Object, Strict array and Date are not supported. A script data tag containing them (e.g. onMetaData with `keyframes` as an Object) stops reading at that tag.
 - A tag with Filter 1 (encrypted) stops reading at that tag.
 - An ECMA array is read with exactly the leading element count and then requires the end marker (`00 00 09`). A wrong count throws an exception.
+- The Enhanced FLV (Enhanced RTMP) extended header (H.265, AV1, VP9, etc.) is not interpreted. A video tag with the extended header is still read as `FrameType` and `CodecID`, giving wrong values such as `FrameType:9 CodecID:0` (a PacketType of 4 is shown as On2 VP6, and 7 as AVC, in which case `AVCPacketType` and `CompositionTime` are read and `Data` is 4 bytes short). The audio extended header (SoundFormat 9) is likewise read as `SoundRate` and the other fields. Tags are delimited by `DataSize`, so the tag list is still read to the end.
 - flvdump.php exits with 0 even when reading stopped midway.
 - flvdump.php `-h` has no effect (the hex dump is always printed). Standard input (`-f -`) is not supported.
 - `Audio:` and `Video:` in the dump are empty when the flag is not set (not shown as 0).
