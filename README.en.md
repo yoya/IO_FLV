@@ -49,6 +49,13 @@ AACPacketType:0
 ```
 
 For audio and video tags, the first 16 bytes of the body are shown as a hex dump.
+With `-h`, the bytes of the header (up to DataOffset), of each tag (PreviousTagSize, 11-byte tag header and body) and of the final PreviousTagSize are also shown as hex dumps.
+
+- flvrebuild.php (rebuild an FLV from the parsed structure)
+
+```
+% php vendor/yoya/io_flv/sample/flvrebuild.php -f input.flv > output.flv
+```
 
 - From PHP
 
@@ -90,21 +97,27 @@ AudioTag time:23 format:AAC bytes:6
 
 | Class | Role |
 |---|---|
-| `IO_FLV` | Entry point. Reads the header (`Signature`, `Version`, `TypeFlagsAudio`, `TypeFlagsVideo`, `DataOffset`) and the list of tags (`TagList`). `parse()`, `dump()` |
+| `IO_FLV` | Entry point. Reads the header (`Signature`, `Version`, `TypeFlagsAudio`, `TypeFlagsVideo`, `DataOffset`) and the list of tags (`TagList`). `parse()`, `build()`, `dump()` |
 | `IO_FLV_Tag_Audio` | Audio tag. `SoundFormat`, `SoundRate`, `SoundSize`, `SoundType`, and `AACPacketType` for AAC. The rest is `SoundData` |
 | `IO_FLV_Tag_Video` | Video tag. `FrameType`, `CodecID`, and `AVCPacketType` and `CompositionTime` (signed 24-bit) for AVC. The rest is `Data` |
 | `IO_FLV_Tag_Script` | Script data tag. Reads `Name` (onMetaData etc.) and `Value` as AMF0 values |
 | `IO_Bit` (separate package) | Bit-level reading |
 
 - Each element of `TagList` is an array with `PreviousTagSize`, `Filter`, `TagType`, `DataSize`, `Timestamp`, `TimestampExtended`, `StreamID`,
-  and an `AudioTag` / `VideoTag` / `ScriptTag` object depending on the type. Other TagTypes have the header only.
+  and an `AudioTag` / `VideoTag` / `ScriptTag` object depending on the type. Other TagTypes keep the body as bytes in `Data`.
+  The reserved bits of the tag header (first 2 bits) are kept in `Reserved`.
 - An AMF0 value is an array `["Type" => type number, "Value" => value]`. The value of an ECMA array is a list of `["Name" => name, "Value" => AMF0 value]`.
   Supported types: Number, Boolean, String, Null, Undefined, Reference, ECMA array, Long string.
 - After each tag, the position moves by `DataSize`, so the next tag is found even if the body is not fully parsed.
 - Audio and video bodies (MP3, AAC, H.263, AVC, etc.) are not decoded; they are kept as bytes.
 - If an exception occurs inside a tag, it is printed to standard error and reading stops there; the tags read so far stay in `TagList`.
   `parse()` throws only when the signature is not `FLV`.
-- There is no writer (build).
+- `build()` builds an FLV from the parsed structure and returns the bytes. DataOffset, DataSize and PreviousTagSize are recomputed from what is written.
+  TypeFlags is made from `TypeFlagsAudio` / `TypeFlagsVideo`, keeping the other bits as read.
+  Audio and video tags are written from their fields and `SoundData` / `Data`; script data tags are re-encoded as AMF0 (bytes after Value within DataSize are kept).
+  The bytes between the header and DataOffset and after the last tag are written as they are.
+  Without changes, the output is the same bytes as the input (except files whose PreviousTagSize is not 11 + DataSize of the previous tag).
+- `build()` throws when `parse()` stopped midway, when a tag body was read beyond its DataSize, or when DataSize goes beyond the end of data.
 
 # Known limitations
 
@@ -113,7 +126,7 @@ AudioTag time:23 format:AAC bytes:6
 - An ECMA array is read with exactly the leading element count and then requires the end marker (`00 00 09`). A wrong count throws an exception.
 - The Enhanced FLV (Enhanced RTMP) extended header (H.265, AV1, VP9, etc.) is not interpreted. A video tag with the extended header is still read as `FrameType` and `CodecID`, giving wrong values such as `FrameType:9 CodecID:0` (a PacketType of 4 is shown as On2 VP6, and 7 as AVC, in which case `AVCPacketType` and `CompositionTime` are read and `Data` is 4 bytes short). The audio extended header (SoundFormat 9) is likewise read as `SoundRate` and the other fields. Tags are delimited by `DataSize`, so the tag list is still read to the end.
 - flvdump.php exits with 0 even when reading stopped midway.
-- flvdump.php `-h` has no effect (the hex dump is always printed). Standard input (`-f -`) is not supported.
+- flvdump.php does not support standard input (`-f -`) (flvrebuild.php does).
 - `Audio:` and `Video:` in the dump are empty when the flag is not set (not shown as 0).
 - PHP 8.2 or later prints Deprecated messages for dynamic properties. `php -d error_reporting='E_ALL & ~E_DEPRECATED' ...` hides them.
 

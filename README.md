@@ -51,6 +51,13 @@ AACPacketType:0
 ```
 
 音声・動画タグは、中身の先頭 16 バイトを 16 進ダンプで表示します。
+`-h` を付けると、ヘッダ (DataOffset まで)、各タグ (PreviousTagSize、11 バイトのタグヘッダ、中身)、最後の PreviousTagSize のバイト列も 16 進ダンプで表示します。
+
+- flvrebuild.php (解釈した内容から FLV を組み立て直す)
+
+```
+% php vendor/yoya/io_flv/sample/flvrebuild.php -f input.flv > output.flv
+```
 
 - PHP から使う
 
@@ -92,21 +99,27 @@ AudioTag time:23 format:AAC bytes:6
 
 | クラス | 役割 |
 |---|---|
-| `IO_FLV` | 入口。ヘッダ (`Signature`, `Version`, `TypeFlagsAudio`, `TypeFlagsVideo`, `DataOffset`) とタグの列 (`TagList`) を読む。`parse()`, `dump()` |
+| `IO_FLV` | 入口。ヘッダ (`Signature`, `Version`, `TypeFlagsAudio`, `TypeFlagsVideo`, `DataOffset`) とタグの列 (`TagList`) を読む。`parse()`, `build()`, `dump()` |
 | `IO_FLV_Tag_Audio` | 音声タグ。`SoundFormat`, `SoundRate`, `SoundSize`, `SoundType`、AAC なら `AACPacketType`。残りは `SoundData` |
 | `IO_FLV_Tag_Video` | 動画タグ。`FrameType`, `CodecID`、AVC なら `AVCPacketType` と `CompositionTime` (符号付き 24 ビット)。残りは `Data` |
 | `IO_FLV_Tag_Script` | スクリプトデータタグ。`Name` (onMetaData など) と `Value` を AMF0 の値として読む |
 | `IO_Bit` (別パッケージ) | ビット単位の読み込み |
 
 - `TagList` の各要素は配列で、`PreviousTagSize`, `Filter`, `TagType`, `DataSize`, `Timestamp`, `TimestampExtended`, `StreamID` と、
-  種類に応じて `AudioTag` / `VideoTag` / `ScriptTag` のオブジェクトを持つ。それ以外の TagType はヘッダだけ。
+  種類に応じて `AudioTag` / `VideoTag` / `ScriptTag` のオブジェクトを持つ。それ以外の TagType は中身をバイト列のまま `Data` に持つ。
+  タグヘッダの予約ビット (先頭 2 ビット) は `Reserved` に持つ。
 - AMF0 の値は `["Type" => 型番号, "Value" => 値]` の配列。ECMA array の値は `["Name" => 名前, "Value" => AMF0 の値]` の列。
   対応する型は Number, Boolean, String, Null, Undefined, Reference, ECMA array, Long string。
 - 各タグは読み終えたあと `DataSize` の分だけ進めるので、中身の解釈が短くても次のタグの位置はずれない。
 - 音声・動画の中身 (MP3, AAC, H.263, AVC など) は解釈せず、バイト列のまま持つ。
 - タグの途中で例外が起きると、標準エラーに出してそこで読むのをやめ、それまでのタグを `TagList` に残す。
   `parse()` が例外を投げるのは、シグネチャが `FLV` でないときだけ。
-- 書き出し (build) の機能はありません。
+- `build()` は解釈した内容から FLV を組み立てて、バイト列を返す。DataOffset、DataSize、PreviousTagSize は書き出す内容から計算し直す。
+  TypeFlags は `TypeFlagsAudio` / `TypeFlagsVideo` から作り、他のビットは読んだ値のまま。
+  音声・動画タグは各フィールドと `SoundData` / `Data` から、スクリプトデータタグは AMF0 に符号化し直して書く (Value の後ろ、DataSize の内側にあるバイト列はそのまま)。
+  ヘッダと DataOffset の間、最後のタグの後ろのバイト列もそのまま書く。
+  変更しなければ、読んだファイルと同じバイト列になる (PreviousTagSize が 11 + 直前のタグの DataSize になっていないファイルは除く)。
+- `parse()` が途中で読むのをやめたとき、タグの中身が DataSize を越えて読まれたとき、DataSize がデータの終わりを越えるときは、`build()` は例外を投げる。
 
 # 既知の制限
 
@@ -115,7 +128,7 @@ AudioTag time:23 format:AAC bytes:6
 - ECMA array は、先頭の要素数どおりに読んだあと終端 (`00 00 09`) を要求する。要素数が実際と違うと例外になる。
 - Enhanced FLV (Enhanced RTMP による拡張。H.265、AV1、VP9 など) の拡張ヘッダは解釈しない。拡張ヘッダのある動画タグも先頭バイトを `FrameType` と `CodecID` として読むので、`FrameType:9 CodecID:0` のような誤った値になる (PacketType が 4 なら On2 VP6、7 なら AVC と表示され、7 のときは `AVCPacketType` と `CompositionTime` まで読むので `Data` が 4 バイト短くなる)。音声の拡張ヘッダ (SoundFormat 9) も、続くビットを `SoundRate` などとして読む。タグの区切りは `DataSize` で決まるので、タグの列は最後まで読める。
 - 途中で読むのをやめても flvdump.php の終了コードは 0。
-- flvdump.php の `-h` は効果が無い (16 進ダンプは常に出る)。標準入力 (`-f -`) には対応していない。
+- flvdump.php は標準入力 (`-f -`) には対応していない (flvrebuild.php は対応している)。
 - ダンプの `Audio:` `Video:` はフラグが立っていないと空になる (0 とは表示しない)。
 - PHP 8.2 以降では動的プロパティの Deprecated メッセージが出る。`php -d error_reporting='E_ALL & ~E_DEPRECATED' ...` で消せる。
 
