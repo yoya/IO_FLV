@@ -416,6 +416,25 @@ $flv = parseFLV(flv(tag(18, "\x02\x00\x01a\x05")));
 $flv->TagList[0]['ScriptTag']->Name['Value'] = str_repeat("x", 0x10000);
 checkThrows("build throws: AMF0 String longer than 65535", function () use ($flv) { $flv->build(); });
 
+/*
+ * sample/flvrebuild.php
+ */
+$data = file_get_contents("$datadir/av.flv");
+list($status, $stdout, $stderr) = runPHP(array($root.'/sample/flvrebuild.php', '-f', "$datadir/av.flv"));
+check("flvrebuild exit status", 0, $status);
+check("flvrebuild output", bin2hex($data), bin2hex($stdout));
+check("flvrebuild no STDERR", "", $stderr);
+$cmd = escapeshellarg(PHP_BINARY)." -d error_reporting=".(E_ALL & ~E_DEPRECATED)." -d include_path=".escapeshellarg(get_include_path()).
+    " ".escapeshellarg($root."/sample/flvrebuild.php")." -f - < ".escapeshellarg("$datadir/script.flv");
+check("flvrebuild -f - (stdin)", bin2hex(file_get_contents("$datadir/script.flv")), bin2hex(shell_exec($cmd)));
+list($status, $stdout, $stderr) = runPHP(array($root.'/sample/flvrebuild.php', '-f', "$datadir/object.flv"));
+check("flvrebuild error exit status", 1, $status);
+check("flvrebuild error no output", "", $stdout);
+check("flvrebuild error message", true, strpos($stderr, "build: parse stopped at tag 1: Unknown Type:3(Object)") !== false);
+list($status, $stdout, $stderr) = runPHP(array($root.'/sample/flvrebuild.php'));
+check("flvrebuild without -f exit status", 1, $status);
+check("flvrebuild without -f usage", true, strpos($stdout, "Usage:") === 0);
+
 check("video FrameType 4 name", "generated key frame (reserved for server use only)", IO_FLV_Tag_Video::getVideoFrameTypeName(4));
 check("no warnings in this process", array(), $warnings);
 
