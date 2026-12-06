@@ -51,6 +51,20 @@ class IO_FLV_Tag_Video {
         list($bodyStartOffset, $dummy) = $bitin->getOffset();
         $this->Data = $bitin->getData($dataSize - ($bodyStartOffset - $startOffset));
     }
+    function build() {
+        $writer = new IO_Bit();
+        $writer->putUIBits($this->FrameType, 4);
+        $writer->putUIBits($this->CodecID, 4);
+        if ($this->CodecID == 7) {
+            if (! isset($this->AVCPacketType) || ! isset($this->CompositionTime)) {
+                throw new Exception("build: AVC video tag without AVCPacketType or CompositionTime");
+            }
+            $writer->putUI8($this->AVCPacketType);
+            $writer->putSIBits($this->CompositionTime, 24);
+        }
+        $writer->putData($this->Data);
+        return $writer->output();
+    }
     function dump() {
         echo "FrameType:".$this->FrameType;
         echo "(".self::getVideoFrameTypeName($this->FrameType).") ";

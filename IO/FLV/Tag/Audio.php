@@ -78,6 +78,21 @@ class IO_FLV_Tag_Audio {
         list($bodyStartOffset, $dummy) = $bitin->getOffset();
         $this->SoundData = $bitin->getData($dataSize - ($bodyStartOffset - $startOffset));
     }
+    function build() {
+        $writer = new IO_Bit();
+        $writer->putUIBits($this->SoundFormat, 4);
+        $writer->putUIBits($this->SoundRate, 2);
+        $writer->putUIBit($this->SoundSize);
+        $writer->putUIBit($this->SoundType);
+        if ($this->SoundFormat == 10) {
+            if (! isset($this->AACPacketType)) {
+                throw new Exception("build: AAC audio tag without AACPacketType");
+            }
+            $writer->putUI8($this->AACPacketType);
+        }
+        $writer->putData($this->SoundData);
+        return $writer->output();
+    }
     function dump() {
         echo "SoundFormat:".$this->SoundFormat;
         echo "(".self::getAudioFormatName($this->SoundFormat).") ";

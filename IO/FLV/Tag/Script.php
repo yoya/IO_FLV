@@ -35,11 +35,18 @@ class IO_FLV_Tag_Script {
         return "UnknownType";
     }
 
+    var $_trailingData = "";  // bytes after Value within DataSize
+
     function parse($bitin, $dataSize) {
-        // list($startOffset, $dummy) = $bitin->getOffset();
-        // list($offset, $dummy) = $bitin->getOffset();
+        list($startOffset, $dummy) = $bitin->getOffset();
         $this->Name = $this->parseScriptDataValue($bitin);
         $this->Value = $this->parseScriptDataValue($bitin);
+        list($endOffset, $dummy) = $bitin->getOffset();
+        $rest = $dataSize - ($endOffset - $startOffset);
+        $this->_trailingData = "";
+        if (($rest > 0) && $bitin->hasNextData($rest)) {
+            $this->_trailingData = $bitin->getData($rest);
+        }
     }
 
     function parseScriptDataValue($bitin) {
@@ -97,6 +104,48 @@ class IO_FLV_Tag_Script {
             $PropertyName = $bitin->getData($length);
             $PropertyValue = $this->parseScriptDataValue($bitin);
             return ["Name" =>$PropertyName , "Value" => $PropertyValue];
+    }
+    function build() {
+        return $this->buildScriptDataValue($this->Name).
+            $this->buildScriptDataValue($this->Value).$this->_trailingData;
+    }
+    function buildScriptDataValue($data) {
+        $Type = $data["Type"];
+        $Value = $data["Value"];
+        switch ($Type) {
+        case 0: // Double
+            $v = pack("d", $Value);
+            if (unpack('S',"\x01\x00")[1] === 1) { // little endian
+                $v = strrev($v);
+            }
+            return chr($Type).$v;
+        case 1: // Boolean
+            return chr($Type).chr($Value);
+        case 2: // String
+            return chr($Type).$this->buildString16($Value);
+        case 5: // Null
+        case 6: // Undefined
+            return chr($Type);
+        case 7: // Reference
+            return chr($Type).pack('n', $Value);
+        case 8: // ECMA array
+            $data = chr($Type).pack('N', count($Value));
+            foreach ($Value as $nv) {
+                $data .= $this->buildString16($nv["Name"]);
+                $data .= $this->buildScriptDataValue($nv["Value"]);
+            }
+            return $data."\0\0\t"; // 0, 0, 9
+        case 12: // Long string
+            return chr($Type).pack('N', strlen($Value)).$Value;
+        default:
+            throw new Exception("Unknown Type:$Type(".self::getScriptTypeName($Type).")");
+        }
+    }
+    function buildString16($str) {
+        if (strlen($str) > 0xffff) {
+            throw new Exception("build: string length ".strlen($str)." is too long for UI16");
+        }
+        return pack('n', strlen($str)).$str;
     }
     function dump() {
         $this->dumpDataValue($this->Name);

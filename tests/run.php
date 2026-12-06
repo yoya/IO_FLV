@@ -337,6 +337,85 @@ list($status, $stdout, $stderr) = runPHP(array($root.'/sample/flvdump.php'));
 check("flvdump without -f exit status", 1, $status);
 check("flvdump without -f usage", true, strpos($stdout, "Usage:") === 0);
 
+// FLV with consistent PreviousTagSize (tag() above writes 0)
+function flvTags($bodies) {
+    $data = "FLV\x01\x05".pack('N', 9);
+    $prev = 0;
+    foreach ($bodies as $tb) {
+        $data .= pack('N', $prev).chr($tb[0]).substr(pack('N', strlen($tb[1])), 1)."\0\0\0\0\0\0\0".$tb[1];
+        $prev = 11 + strlen($tb[1]);
+    }
+    return $data.pack('N', $prev);
+}
+
+/*
+ * build(): round trip of every valid file
+ */
+foreach (array('av.flv', 'audio.flv', 'script.flv') as $file) {
+    $data = file_get_contents("$datadir/$file");
+    check("build round trip $file", bin2hex($data), bin2hex(parseFLV($data)->build()));
+}
+foreach (array("header only" => "FLV\x01\x05".pack('N', 9),
+               "no final PreviousTagSize" => substr(flvTags(array(array(9, "\x14\x00"))), 0, -4),
+               "bytes after the final PreviousTagSize" => flvTags(array(array(9, "\x14\x00")))."\xaa\xbb\xcc",
+               "reserved bits" => "FLV\x01\xfd".pack('N', 9).pack('N', 0)."\xc9\0\0\x01\0\0\0\0\0\0\0\x14".pack('N', 12),
+               "AMF0 NaN payload, -0, bytes after Value" =>
+                   flvTags(array(array(18, "\x02\x00\x01a"."\x08\0\0\0\x02"."\0\x01n\x00\x7f\xf0\0\0\0\0\0\x01"."\0\x01z\x00\x80\0\0\0\0\0\0\0"."\0\0\x09"."\xde\xad"))),
+               "two tags" => flvTags(array(array(9, "\x14\x00"), array(8, "\x2e\xff"))),
+         ) as $name => $data) {
+    check("build round trip: $name", bin2hex($data), bin2hex(parseFLV($data)->build()));
+}
+$flv = parseFLV(flv(tag(18, "\x02\x00\x01a"."\x00\x80\0\0\0\0\0\0\0"."\xde\xad")));
+check("script trailing bytes kept", "\xde\xad", $flv->TagList[0]['ScriptTag']->_trailingData);
+check("unknown tag Data", "\x01\x02\x03", parseFLV(file_get_contents("$datadir/av.flv"))->TagList[7]['Data']);
+
+/*
+ * build(): edit, then build recomputes DataOffset, DataSize and PreviousTagSize
+ */
+$flv = parseFLV(file_get_contents("$datadir/audio.flv"));
+$flv->_headerExtra = "";                       // drop the 4 bytes after the header
+$flv->TagList[0]['AudioTag']->SoundData = "0123456789";  // 4 -> 10 bytes
+$flv->TypeFlags = 0xf4;                        // reserved bits are kept
+$flv->TypeFlagsAudio = false;
+$flv->TypeFlagsVideo = true;
+$flv2 = parseFLV($flv->build());
+check("edit: DataOffset", 9, $flv2->DataOffset);
+check("edit: TypeFlags", 0xf1, $flv2->TypeFlags);
+check("edit: tag headers", array(
+    array(0,  0, 8, 11, 0, 0, 0),
+    array(22, 0, 8, 3, 0, 0, 0),
+    array(14, 0, 8, 1, 0, 0, 0),
+), tagHeaders($flv2));
+check("edit: SoundData", "0123456789", $flv2->TagList[0]['AudioTag']->SoundData);
+check("edit: final PreviousTagSize", pack('N', 12), substr($flv->build(), -4));
+$flv = parseFLV(file_get_contents("$datadir/av.flv"));
+$flv->TagList[0]['ScriptTag']->Value['Value'][5]['Value']['Value'] = "a longer encoder name";
+$flv->TagList[3]['VideoTag']->CompositionTime = -1;
+$flv2 = parseFLV($flv->build());
+check("edit script: DataSize", 123 + 13, $flv2->TagList[0]['DataSize']);
+check("edit script: next PreviousTagSize", 134 + 13, $flv2->TagList[1]['PreviousTagSize']);
+check("edit script: Value", $flv->TagList[0]['ScriptTag']->Value, $flv2->TagList[0]['ScriptTag']->Value);
+check("edit video: CompositionTime", -1, $flv2->TagList[3]['VideoTag']->CompositionTime);
+
+/*
+ * build(): throws what it cannot carry over
+ */
+foreach (array('truncated.flv', 'object.flv', 'badend.flv', 'filter.flv') as $file) {
+    list($status, $stdout, $stderr) = runPHP(array('-r', 'require "IO/FLV.php"; $f = new IO_FLV(); $f->parse(file_get_contents($argv[1])); '.
+        'try { $f->build(); echo "built"; } catch (Exception $e) { echo $e->getMessage(); }', "$datadir/$file"));
+    check("build throws after a parse error: $file", true, strpos($stdout, "build: parse stopped at tag ") === 0);
+}
+foreach (array("DataSize shorter than the AAC header" => flv(tag(8, "\xaf")),
+               "DataSize beyond the end" => substr(flv(tag(15, "\x01\x02\x03")), 0, -5),
+               "DataOffset less than 9" => "FLV\x01\x05".pack('N', 5),
+         ) as $name => $data) {
+    $flv = parseFLV($data);
+    $e = checkThrows("build throws: $name", function () use ($flv) { $flv->build(); });
+}
+$flv = parseFLV(flv(tag(18, "\x02\x00\x01a\x05")));
+$flv->TagList[0]['ScriptTag']->Name['Value'] = str_repeat("x", 0x10000);
+checkThrows("build throws: AMF0 String longer than 65535", function () use ($flv) { $flv->build(); });
+
 check("video FrameType 4 name", "generated key frame (reserved for server use only)", IO_FLV_Tag_Video::getVideoFrameTypeName(4));
 check("no warnings in this process", array(), $warnings);
 
