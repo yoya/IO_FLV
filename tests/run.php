@@ -417,6 +417,36 @@ $flv->TagList[0]['ScriptTag']->Name['Value'] = str_repeat("x", 0x10000);
 checkThrows("build throws: AMF0 String longer than 65535", function () use ($flv) { $flv->build(); });
 
 /*
+ * dump -h: hexdump of the header, of each tag (PreviousTagSize + header + body)
+ * and of the final PreviousTagSize, in addition to the 16-byte payload dumps
+ */
+$hexHeader = "             0  1  2  3  4  5  6  7   8  9  a  b  c  d  e  f  0123456789abcdef".PHP_EOL;
+$flv = parseFLV(file_get_contents("$datadir/audio.flv"));
+$plain = dumpOf($flv);
+ob_start();
+$flv->dump(array('hexdump' => true));
+$hex = ob_get_clean();
+check("dump without -h: payload hexdumps only", 3, substr_count($plain, $hexHeader));
+check("dump -h: header + 3 tags + end + 3 payloads", 8, substr_count($hex, $hexHeader));
+check("dump -h header bytes", true,
+      strpos($hex, "DataOffset:13".PHP_EOL.$hexHeader."0x00000000  46 4c 56 01 04 00 00 00  0d de ad be ef") !== false);
+check("dump -h first tag from its PreviousTagSize", true,
+      strpos($hex, "0x00000010  00 08 00 00 05 00 00 00  00 00 00 00 30 00 01 02") !== false);
+check("dump -h final PreviousTagSize", true,
+      strpos($hex, "PreviousTagSize:12".PHP_EOL.$hexHeader."0x00000040           00 00 00 0c") !== false);
+// without the hexdump blocks and the final PreviousTagSize line, both dumps are the same
+function stripHexdump($out) {
+    return preg_replace('/^( {13}0  1  2 .*|0x[0-9a-f]{8} .*|PreviousTagSize:\d+)\n/m', '', $out);
+}
+check("dump -h = dump + hexdump blocks", stripHexdump($plain), stripHexdump($hex));
+list($status, $stdout, $stderr) = runPHP(array($root.'/sample/flvdump.php', '-h', '-f', "$datadir/av.flv"));
+check("flvdump -h hexdump of the header", true,
+      strpos($stdout, "DataOffset:9".PHP_EOL.$hexHeader."0x00000000  46 4c 56 01 05 00 00 00  09") === 0 + strlen("Signature:FLV Version:1 Audio:1 Video:1 "));
+check("flvdump -h a hexdump per tag", 1 + 8 + 1 + 6, substr_count($stdout, $hexHeader));
+list($status, $stdout2, $stderr) = runPHP(array($root.'/sample/flvdump.php', '-f', "$datadir/av.flv"));
+check("flvdump without -h: payload hexdumps only", 6, substr_count($stdout2, $hexHeader));
+
+/*
  * sample/flvrebuild.php
  */
 $data = file_get_contents("$datadir/av.flv");

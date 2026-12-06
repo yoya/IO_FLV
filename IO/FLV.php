@@ -29,12 +29,16 @@ class IO_FLV {
     }
     var $_flvdata = null;
     var $_headerExtra = null;   // bytes between the 9-byte header and DataOffset
+    var $_tagRanges = [];       // [offset, length] of each parsed tag (from its PreviousTagSize)
     var $_tail = null;          // bytes after the last tag (final PreviousTagSize, ...)
+    var $_tailOffset = null;
     var $_buildError = null;    // why build() cannot reproduce the parsed input
     function parse($flvdata) {
         $this->_flvdata = $flvdata;
         $this->_headerExtra = null;
+        $this->_tagRanges = [];
         $this->_tail = null;
+        $this->_tailOffset = null;
         $this->_buildError = null;
         $bitin = new IO_Bit();
         $bitin->input($flvdata);
@@ -57,6 +61,7 @@ class IO_FLV {
         $bitin->setOffset($this->DataOffset, 0);
         $tagList = [];
         while ($bitin->hasNextData(8)) {
+            list($tagOffset, $dummy) = $bitin->getOffset();
             try {
                 $tag = $this->parseTag($bitin);
             } catch (Exception $e) {
@@ -66,11 +71,12 @@ class IO_FLV {
                 }
                 break;
             }
+            $this->_tagRanges []= [$tagOffset, 4 + 11 + $tag["DataSize"]];
             $tagList []= $tag;
         }
         if (is_null($this->_buildError)) {
-            list($tailOffset, $dummy) = $bitin->getOffset();
-            $this->_tail = (string) substr($flvdata, $tailOffset);
+            list($this->_tailOffset, $dummy) = $bitin->getOffset();
+            $this->_tail = (string) substr($flvdata, $this->_tailOffset);
         }
         $this->TagList =  $tagList;
     }
@@ -187,12 +193,20 @@ class IO_FLV {
         }
         return $writer->output();
     }
-    function dump() {
+    function dump($opts = []) {
+        $hexdump = ! empty($opts['hexdump']);
+        if ($hexdump) {
+            $bitio = new IO_Bit();
+            $bitio->input($this->_flvdata);
+        }
         echo "Signature:".$this->Signature." ";
         echo "Version:".$this->Version." ";
         echo "Audio:".$this->TypeFlagsAudio." ";
         echo "Video:".$this->TypeFlagsVideo." ";
         echo "DataOffset:".$this->DataOffset.PHP_EOL;
+        if ($hexdump) {
+            $bitio->hexdump(0, min(max(9, $this->DataOffset), strlen($this->_flvdata)));
+        }
         foreach ($this->TagList as $idx => $tag) {
             echo "[$idx] ";
             echo "PreviousTagSize:".$tag["PreviousTagSize"]." ";
@@ -219,6 +233,17 @@ class IO_FLV {
             default:
                 break;
             }
+            if ($hexdump && isset($this->_tagRanges[$idx])) {
+                list($offset, $length) = $this->_tagRanges[$idx];
+                $bitio->hexdump($offset, min($length, strlen($this->_flvdata) - $offset));
+            }
+        }
+        if ($hexdump && ! is_null($this->_tail) && (strlen($this->_tail) > 0)) {
+            if (strlen($this->_tail) >= 4) {
+                $v = unpack('N', $this->_tail)[1];
+                echo "PreviousTagSize:$v".PHP_EOL;
+            }
+            $bitio->hexdump($this->_tailOffset, strlen($this->_tail));
         }
     }
 }
