@@ -72,7 +72,7 @@ class IO_FLV_Tag_Script {
         case 6: // Undefined
             $Value = null;
             break;
-        case 7: // Boolean
+        case 7: // Reference
             $Value = $bitin->getUI16BE();
             break;
         case 8: // ECMA array
