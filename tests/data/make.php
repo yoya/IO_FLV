@@ -52,6 +52,16 @@ function amfEcma($props, $end = "\0\0\x09") {
     return $data.$end;
 }
 
+function amfObject($props) {
+    $data = "\x03";
+    foreach ($props as $name => $value) {
+        $data .= pack('n', strlen($name)).$name.$value;
+    }
+    return $data."\0\0\x09";
+}
+function amfStrict($values) { return "\x0a".pack('N', count($values)).implode('', $values); }
+function amfDate($ms, $offset) { return "\x0b".substr(amfNumber($ms), 1).pack('n', $offset & 0xffff); }
+
 if (pack('S', 1) !== "\x01\x00") {
     fprintf(STDERR, "this generator assumes a little-endian host".PHP_EOL);
     exit(1);
@@ -119,14 +129,28 @@ $files['script.flv'] = flv(1, [
 ]);
 
 /*
+ * object.flv: Object (with an empty property name), Strict array and Date
+ */
+$files['object.flv'] = flv(5, [
+    [18, amfString("onMetaData").amfEcma([
+        "keyframes" => amfObject([
+            "times" => amfStrict([amfNumber(0), amfNumber(2)]),
+            "filepositions" => amfStrict([]),
+        ]),
+        "date" => amfDate(1000, -540),
+        "obj" => amfObject(["" => amfNull()]),
+    ])],
+]);
+
+/*
  * broken files: parse() stops at the broken tag and keeps the tags before it
  */
 // the 4th tag (AVC NALU) is cut in the middle of its body
 $files['truncated.flv'] = substr($files['av.flv'], 0, 9 + 4 + (11 + strlen($meta)) + 4 + (11 + strlen($avcSeq)) + 4 + (11 + strlen($aacSeq)) + 4 + 11 + 3);
-// Object (type 3) is not supported
-$files['object.flv'] = flv(5, [
+// Unsupported (type 13) is not supported
+$files['unsupported.flv'] = flv(5, [
     [9, $vp6],
-    [18, amfString("onMetaData")."\x03".pack('n', 1)."a".amfNumber(1)."\0\0\x09"],
+    [18, amfString("onMetaData")."\x0d"],
     [9, $vp6],
 ]);
 // ECMA array with a wrong end marker

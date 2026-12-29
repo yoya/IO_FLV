@@ -53,11 +53,7 @@ class IO_FLV_Tag_Script {
         $Type = $bitin->getUI8();
         switch ($Type) {
         case 0: // Double
-            $Value = $bitin->getData(8);
-            if (unpack('S',"\x01\x00")[1] === 1) { // little endian
-                $Value = strrev($Value);
-            }
-            $Value = unpack("d", $Value)[1];
+            $Value = $this->parseDouble($bitin);
             break;
         case 1: // Boolean
             $Value = $bitin->getUI8();
@@ -65,6 +61,21 @@ class IO_FLV_Tag_Script {
         case 2: // String
             $length = $bitin->getUI16BE();
             $Value = $bitin->getData($length);
+            break;
+        case 3: // Object: properties up to the end marker (0, 0, 9)
+            $Value = [];
+            while (true) {
+                $length = $bitin->getUI16BE();
+                if ($length === 0) {
+                    if ($bitin->getUI8() === 9) {
+                        break;
+                    }
+                    $bitin->incrementOffset(-1, 0); // a property with an empty name
+                }
+                $PropertyName = $bitin->getData($length);
+                $Value []= ["Name" => $PropertyName,
+                            "Value" => $this->parseScriptDataValue($bitin)];
+            }
             break;
         case 5: // Null
             $Value = null;
@@ -89,6 +100,18 @@ class IO_FLV_Tag_Script {
             }
             $Value = $Variables;
             break;
+        case 10: // Strict array
+            $length = $bitin->getUI32BE();
+            $Value = [];
+            for ($i = 0 ; $i < $length ; $i++) {
+                $Value []= $this->parseScriptDataValue($bitin);
+            }
+            break;
+        case 11: // Date: milliseconds since 1970 and local time offset in minutes
+            $DateTime = $this->parseDouble($bitin);
+            $Value = ["DateTime" => $DateTime,
+                      "LocalDateTimeOffset" => $bitin->getSIBits(16)];
+            break;
         case 12: // Long string
             $length = $bitin->getUI32BE();
             $Value = $bitin->getData($length);
@@ -98,6 +121,21 @@ class IO_FLV_Tag_Script {
             break;
         }
         return ["Type" => $Type, "Value" => $Value];
+    }
+    // DOUBLE is big endian (pack format "E" needs PHP 7.0.15 or later)
+    function parseDouble($bitin) {
+        $data = $bitin->getData(8);
+        if (unpack('S',"\x01\x00")[1] === 1) { // little endian
+            $data = strrev($data);
+        }
+        return unpack("d", $data)[1];
+    }
+    function buildDouble($value) {
+        $data = pack("d", $value);
+        if (unpack('S',"\x01\x00")[1] === 1) { // little endian
+            $data = strrev($data);
+        }
+        return $data;
     }
     function parseScriptDataObjectProperty($bitin) {
             $length = $bitin->getUI16BE();
@@ -114,15 +152,18 @@ class IO_FLV_Tag_Script {
         $Value = $data["Value"];
         switch ($Type) {
         case 0: // Double
-            $v = pack("d", $Value);
-            if (unpack('S',"\x01\x00")[1] === 1) { // little endian
-                $v = strrev($v);
-            }
-            return chr($Type).$v;
+            return chr($Type).$this->buildDouble($Value);
         case 1: // Boolean
             return chr($Type).chr($Value);
         case 2: // String
             return chr($Type).$this->buildString16($Value);
+        case 3: // Object
+            $data = chr($Type);
+            foreach ($Value as $nv) {
+                $data .= $this->buildString16($nv["Name"]);
+                $data .= $this->buildScriptDataValue($nv["Value"]);
+            }
+            return $data."\0\0\t"; // 0, 0, 9
         case 5: // Null
         case 6: // Undefined
             return chr($Type);
@@ -135,6 +176,15 @@ class IO_FLV_Tag_Script {
                 $data .= $this->buildScriptDataValue($nv["Value"]);
             }
             return $data."\0\0\t"; // 0, 0, 9
+        case 10: // Strict array
+            $data = chr($Type).pack('N', count($Value));
+            foreach ($Value as $v) {
+                $data .= $this->buildScriptDataValue($v);
+            }
+            return $data;
+        case 11: // Date
+            return chr($Type).$this->buildDouble($Value["DateTime"]).
+                pack('n', $Value["LocalDateTimeOffset"] & 0xffff);
         case 12: // Long string
             return chr($Type).pack('N', strlen($Value)).$Value;
         default:
@@ -171,6 +221,25 @@ class IO_FLV_Tag_Script {
         case 5: // Null
         case 6: // Undefined
             echo PHP_EOL;
+            break;
+        case 3: // Object
+            echo PHP_EOL;
+            foreach ($Value as $nv) {
+                $n = $nv["Name"];
+                $v = $nv["Value"];
+                echo str_repeat("  ", $level);
+                echo "  Name:$n: Value:".PHP_EOL;
+                $this->dumpDataValue($v, $level+1);
+            }
+            break;
+        case 10: // Strict array
+            echo "Length:".count($Value).PHP_EOL;
+            foreach ($Value as $v) {
+                $this->dumpDataValue($v, $level+1);
+            }
+            break;
+        case 11: // Date
+            echo "DateTime:".$Value["DateTime"]." LocalDateTimeOffset:".$Value["LocalDateTimeOffset"].PHP_EOL;
             break;
         case 8: // ECMA array
             $arrayLength = count($Value);

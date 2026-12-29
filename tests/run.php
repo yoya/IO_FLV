@@ -285,6 +285,41 @@ foreach (array("  Type:8(ECMA array) Length:11",
 }
 
 /*
+ * object.flv: Object, Strict array, Date
+ */
+$data = file_get_contents("$datadir/object.flv");
+$flv = parseFLV($data);
+$n = function ($v) { return array("Type" => 0, "Value" => $v); };
+check("object Value", array("Type" => 8, "Value" => array(
+    array("Name" => "keyframes", "Value" => array("Type" => 3, "Value" => array(
+        array("Name" => "times", "Value" => array("Type" => 10, "Value" => array($n(0.0), $n(2.0)))),
+        array("Name" => "filepositions", "Value" => array("Type" => 10, "Value" => array())),
+    ))),
+    array("Name" => "date", "Value" => array("Type" => 11, "Value" => array("DateTime" => 1000.0, "LocalDateTimeOffset" => -540))),
+    array("Name" => "obj", "Value" => array("Type" => 3, "Value" => array(
+        array("Name" => "", "Value" => array("Type" => 5, "Value" => null)),
+    ))),
+)), $flv->TagList[0]['ScriptTag']->Value);
+$out = dumpOf($flv);
+foreach (array("    Type:3(Object) ".PHP_EOL,
+               "      Type:10(Strict array) Length:2",
+               "        Type:0(Number) Value:2".PHP_EOL,
+               "    Type:11(Date) DateTime:1000 LocalDateTimeOffset:-540") as $line) {
+    check("object dump: ".trim($line), true, strpos($out, $line) !== false);
+}
+check("build round trip object.flv", bin2hex($data), bin2hex($flv->build()));
+foreach (array("Object without end marker" => "\x03\x00\x01a\x05",
+               "Strict array count beyond the end" => "\x0a\xff\xff\xff\xff\x05",
+               "short Date" => "\x0b\x00\x00") as $name => $value) {
+    checkThrows("script throws: $name", function () use ($value) {
+        $bit = new IO_Bit();
+        $bit->input($value);
+        $s = new IO_FLV_Tag_Script();
+        $s->parseScriptDataValue($bit);
+    });
+}
+
+/*
  * unknown AMF0 type name
  */
 check("script type name unknown", "UnknownType", IO_FLV_Tag_Script::getScriptTypeName(13));
@@ -303,7 +338,7 @@ check("script unknown type message", "Unknown Type:13(UnknownType)", $e ? $e->ge
 $code = 'require "IO/FLV.php"; $f = new IO_FLV(); $f->parse(file_get_contents($argv[1])); '.
     'foreach ($f->TagList as $t) { echo $t["TagType"], ","; } echo PHP_EOL; ob_start(); $f->dump(); ob_end_clean(); echo "done\n";';
 foreach (array('truncated.flv' => array("18,9,8,", "IO_Bit_Exception: getUIBit"),
-               'object.flv' => array("9,", "Unknown Type:3(Object)"),
+               'unsupported.flv' => array("9,", "Unknown Type:13(UnknownType)"),
                'badend.flv' => array("9,", "Illegal DataObjectEnd:0,0,8"),
                'filter.flv' => array("9,", "Filter:1 not implemented yet.")) as $file => $expect) {
     list($status, $stdout, $stderr) = runPHP(array('-r', $code, "$datadir/$file"));
@@ -400,7 +435,7 @@ check("edit video: CompositionTime", -1, $flv2->TagList[3]['VideoTag']->Composit
 /*
  * build(): throws what it cannot carry over
  */
-foreach (array('truncated.flv', 'object.flv', 'badend.flv', 'filter.flv') as $file) {
+foreach (array('truncated.flv', 'unsupported.flv', 'badend.flv', 'filter.flv') as $file) {
     list($status, $stdout, $stderr) = runPHP(array('-r', 'require "IO/FLV.php"; $f = new IO_FLV(); $f->parse(file_get_contents($argv[1])); '.
         'try { $f->build(); echo "built"; } catch (Exception $e) { echo $e->getMessage(); }', "$datadir/$file"));
     check("build throws after a parse error: $file", true, strpos($stdout, "build: parse stopped at tag ") === 0);
@@ -457,10 +492,10 @@ check("flvrebuild no STDERR", "", $stderr);
 $cmd = escapeshellarg(PHP_BINARY)." -d error_reporting=".(E_ALL & ~E_DEPRECATED)." -d include_path=".escapeshellarg(get_include_path()).
     " ".escapeshellarg($root."/sample/flvrebuild.php")." -f - < ".escapeshellarg("$datadir/script.flv");
 check("flvrebuild -f - (stdin)", bin2hex(file_get_contents("$datadir/script.flv")), bin2hex(shell_exec($cmd)));
-list($status, $stdout, $stderr) = runPHP(array($root.'/sample/flvrebuild.php', '-f', "$datadir/object.flv"));
+list($status, $stdout, $stderr) = runPHP(array($root.'/sample/flvrebuild.php', '-f', "$datadir/unsupported.flv"));
 check("flvrebuild error exit status", 1, $status);
 check("flvrebuild error no output", "", $stdout);
-check("flvrebuild error message", true, strpos($stderr, "build: parse stopped at tag 1: Unknown Type:3(Object)") !== false);
+check("flvrebuild error message", true, strpos($stderr, "build: parse stopped at tag 1: Unknown Type:13(UnknownType)") !== false);
 list($status, $stdout, $stderr) = runPHP(array($root.'/sample/flvrebuild.php'));
 check("flvrebuild without -f exit status", 1, $status);
 check("flvrebuild without -f usage", true, strpos($stdout, "Usage:") === 0);
