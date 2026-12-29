@@ -108,8 +108,8 @@ AudioTag time:23 format:AAC bytes:6
 - `TagList` の各要素は配列で、`PreviousTagSize`, `Filter`, `TagType`, `DataSize`, `Timestamp`, `TimestampExtended`, `StreamID` と、
   種類に応じて `AudioTag` / `VideoTag` / `ScriptTag` のオブジェクトを持つ。それ以外の TagType は中身をバイト列のまま `Data` に持つ。
   タグヘッダの予約ビット (先頭 2 ビット) は `Reserved` に持つ。
-- AMF0 の値は `["Type" => 型番号, "Value" => 値]` の配列。ECMA array の値は `["Name" => 名前, "Value" => AMF0 の値]` の列。
-  対応する型は Number, Boolean, String, Null, Undefined, Reference, ECMA array, Long string。
+- AMF0 の値は `["Type" => 型番号, "Value" => 値]` の配列。ECMA array と Object の値は `["Name" => 名前, "Value" => AMF0 の値]` の列、Strict array の値は AMF0 の値の列、Date の値は `["DateTime" => 1970 年からのミリ秒, "LocalDateTimeOffset" => 分]`。
+  対応する型は Number, Boolean, String, Object, Null, Undefined, Reference, ECMA array, Strict array, Date, Long string。
 - 各タグは読み終えたあと `DataSize` の分だけ進めるので、中身の解釈が短くても次のタグの位置はずれない。
 - 音声・動画の中身 (MP3, AAC, H.263, AVC など) は解釈せず、バイト列のまま持つ。
 - タグの途中で例外が起きると、標準エラーに出してそこで読むのをやめ、それまでのタグを `TagList` に残す。
@@ -123,7 +123,7 @@ AudioTag time:23 format:AAC bytes:6
 
 # 既知の制限
 
-- AMF0 の Object, Strict array, Date には対応していない。これを含むスクリプトデータタグ (`keyframes` を Object で持つ onMetaData など) があると、そのタグ以降は読まれない。
+- AMF0 の MovieClip, Unsupported, XML document, Typed object, AVM+ (AMF3) には対応していない。これを含むスクリプトデータタグがあると、そのタグ以降は読まれない。
 - Filter が 1 (暗号化) のタグがあると、そのタグ以降は読まれない。
 - ECMA array は、先頭の要素数どおりに読んだあと終端 (`00 00 09`) を要求する。要素数が実際と違うと例外になる。
 - Enhanced FLV (Enhanced RTMP による拡張。H.265、AV1、VP9 など) の拡張ヘッダは解釈しない。拡張ヘッダのある動画タグも先頭バイトを `FrameType` と `CodecID` として読むので、`FrameType:9 CodecID:0` のような誤った値になる (PacketType が 4 なら On2 VP6、7 なら AVC と表示され、7 のときは `AVCPacketType` と `CompositionTime` まで読むので `Data` が 4 バイト短くなる)。音声の拡張ヘッダ (SoundFormat 9) も、続くビットを `SoundRate` などとして読む。タグの区切りは `DataSize` で決まるので、タグの列は最後まで読める。
